@@ -1,103 +1,230 @@
 # API de Controle de Estoque de Mercado
 
-## Contexto: o problema que a API resolve
+**Grupo:** XX  |  **Tema:** XX — Mercado (controle de estoque e validade)
+
+**Integrantes:**
+
+- Nome do integrante 1 (Líder / Integrador)
+- Nome do integrante 2
+- Nome do integrante 3
+- Nome do integrante 4
+- Nome do integrante 5
+
+## Descrição do problema
 
 Um mercado precisa saber **o que está acabando** e **o que está vencendo**.
-Esta API (Django + Django REST Framework) cadastra os itens do mercado com
-estoque, preço e validade, e permite consultar rapidamente os produtos com
-estoque baixo e repor o estoque quando chega mercadoria.
+Esta API (Django + Django REST Framework) cadastra os itens com preço, estoque e
+validade, permite filtrar os que estão com estoque baixo, repor o estoque quando
+chega mercadoria e consultar um resumo com os números gerais do mercado.
 
-## Recurso principal
+## Como instalar e rodar
 
-- **App:** `itens`
-- **Rota:** `/api/itens/`
-- **Campos:**
+```bash
+git clone <link-do-repositorio>
+cd <pasta-do-repositorio>
 
-| Campo           | Tipo                | Observação                |
-|-----------------|---------------------|---------------------------|
-| `nome`          | texto (100)         |                           |
-| `codigo_barras` | texto (13)          | único, 13 dígitos         |
-| `categoria`     | texto (50)          |                           |
-| `preco`         | decimal (10,2)      | maior que zero            |
-| `quantidade`    | inteiro positivo    | padrão 0                  |
-| `validade`      | data (AAAA-MM-DD)   | não pode estar no passado |
+python -m venv venv
+venv\Scripts\activate            # Linux/Mac: source venv/bin/activate
+pip install -r requirements.txt
 
-Rotas geradas pelo router: `GET/POST /api/itens/` e
-`GET/PUT/PATCH/DELETE /api/itens/{id}/`.
+python manage.py migrate
+python manage.py createsuperuser   # para acessar o /admin/ (não coloque a senha no README)
+python manage.py runserver
+```
 
-## Validações (no serializer)
+- API: <http://127.0.0.1:8000/api/itens/>
+- Admin: <http://127.0.0.1:8000/admin/>
+- Testes automáticos: `python manage.py test`
 
-1. **`codigo_barras`**: exatamente 13 dígitos numéricos (`validate_codigo_barras`)
-   e **único** (`unique=True` no model, validado automaticamente pelo DRF).
-2. **`validade`**: não pode estar no passado **ao cadastrar**
-   (`validate_validade`, só aplicada quando `self.instance is None`).
-3. *(extra)* **`preco`**: deve ser maior que zero.
+## Estrutura
 
-## Filtro (query string na listagem)
+```
+config/     configurações do projeto (settings, urls)
+itens/      app do recurso principal
+  models.py       model Item
+  serializers.py  ItemSerializer (validações) e ReporEstoqueSerializer
+  views.py        ItemViewSet (ModelViewSet), ação repor e rota resumo (@api_view)
+  urls.py         router + rota resumo
+  admin.py        ItemAdmin
+  tests.py        testes automáticos
+```
 
-- `GET /api/itens/?categoria=Bebidas` → itens da categoria (sem diferenciar maiúsculas).
-- `GET /api/itens/?estoque_baixo=true` → itens com `quantidade < 10`.
-- Os dois podem ser combinados: `?categoria=Bebidas&estoque_baixo=true`.
+## Model `Item`
 
-## Ação extra (`@action`)
+| Campo | Tipo | Regra |
+|---|---|---|
+| `id` | automático | somente leitura |
+| `nome` | CharField(100) | |
+| `codigo_barras` | CharField(13) | único, exatamente 13 dígitos |
+| `categoria` | CharField(50) | |
+| `preco` | DecimalField | maior que zero |
+| `quantidade` | PositiveIntegerField | padrão 0 |
+| `validade` | DateField | não pode estar no passado ao cadastrar |
+| `ativo` | BooleanField | padrão `true` |
+| `criado_em` | DateTimeField (`auto_now_add`) | somente leitura |
 
-`POST /api/itens/{id}/repor/`
+## Endpoints
+
+| Verbo | Rota | Descrição | Sucesso |
+|---|---|---|---|
+| GET | `/api/itens/` | Lista os itens (aceita filtros) | 200 |
+| POST | `/api/itens/` | Cria um item | 201 |
+| GET | `/api/itens/{id}/` | Detalha um item | 200 |
+| PUT | `/api/itens/{id}/` | Substitui o item inteiro | 200 |
+| PATCH | `/api/itens/{id}/` | Altera campos do item | 200 |
+| DELETE | `/api/itens/{id}/` | Remove o item | 204 |
+| POST | `/api/itens/{id}/repor/` | Soma uma quantidade positiva ao estoque | 200 |
+| GET | `/api/itens/resumo/` | Resumo: estoque baixo, vencidos e valor do estoque | 200 |
+
+**Filtros da listagem** (podem ser combinados):
+
+- `?categoria=Bebidas` — itens da categoria (sem diferenciar maiúsculas)
+- `?estoque_baixo=true` — itens com `quantidade` menor que 10
+- `?search=arroz` — busca por nome ou código de barras
+- `?ordering=preco` ou `?ordering=-preco` — ordenação
+
+**Erros:** `400` dados inválidos · `404` id inexistente · `405` verbo não permitido.
+
+## Exemplos de requisição e resposta
+
+### GET `/api/itens/`
+
+```json
+[
+  {
+    "id": 1,
+    "nome": "Arroz 5kg",
+    "codigo_barras": "7891234567895",
+    "categoria": "Mercearia",
+    "preco": "29.90",
+    "quantidade": 5,
+    "validade": "2027-06-01",
+    "ativo": true,
+    "criado_em": "2026-12-03T21:30:00.123456-03:00"
+  }
+]
+```
+
+### POST `/api/itens/` → 201
+
+Requisição:
+
+```json
+{
+  "nome": "Feijão 1kg",
+  "codigo_barras": "7891234567899",
+  "categoria": "Mercearia",
+  "preco": "8.50",
+  "quantidade": 20,
+  "validade": "2027-08-10"
+}
+```
+
+Resposta:
+
+```json
+{
+  "id": 2,
+  "nome": "Feijão 1kg",
+  "codigo_barras": "7891234567899",
+  "categoria": "Mercearia",
+  "preco": "8.50",
+  "quantidade": 20,
+  "validade": "2027-08-10",
+  "ativo": true,
+  "criado_em": "2026-12-03T21:35:10.456789-03:00"
+}
+```
+
+Erro (400), com código de barras inválido:
+
+```json
+{ "codigo_barras": ["O código de barras deve ter exatamente 13 dígitos numéricos."] }
+```
+
+### GET `/api/itens/2/` → 200
+
+```json
+{
+  "id": 2,
+  "nome": "Feijão 1kg",
+  "codigo_barras": "7891234567899",
+  "categoria": "Mercearia",
+  "preco": "8.50",
+  "quantidade": 20,
+  "validade": "2027-08-10",
+  "ativo": true,
+  "criado_em": "2026-12-03T21:35:10.456789-03:00"
+}
+```
+
+### PUT `/api/itens/2/` → 200 (todos os campos)
+
+Requisição:
+
+```json
+{
+  "nome": "Feijão Carioca 1kg",
+  "codigo_barras": "7891234567899",
+  "categoria": "Mercearia",
+  "preco": "9.20",
+  "quantidade": 20,
+  "validade": "2027-08-10"
+}
+```
+
+Resposta: o item completo, com `"nome": "Feijão Carioca 1kg"` e `"preco": "9.20"`.
+
+### PATCH `/api/itens/2/` → 200 (só o que mudou)
+
+Requisição:
+
+```json
+{ "preco": "9.50" }
+```
+
+Resposta: o item completo, com `"preco": "9.50"`.
+
+### DELETE `/api/itens/2/` → 204
+
+Sem corpo na resposta. Depois disso, `GET /api/itens/2/` devolve 404:
+
+```json
+{ "detail": "Não encontrado." }
+```
+
+### POST `/api/itens/1/repor/` → 200
+
+Requisição:
 
 ```json
 { "quantidade": 20 }
 ```
 
-Regra de negócio: recebe uma quantidade **positiva** e **soma** ao estoque atual.
-Retorna o item atualizado (200). Quantidade `0` ou negativa → 400; id inexistente → 404.
+Resposta: o item completo, com `"quantidade": 25` (era 5).
 
-## Prévia da Entrega 2
+Erro (400), com `{ "quantidade": 0 }`:
 
-- **Fornecedor** — quem fornece os itens (relação 1 fornecedor → N itens).
-- **Categoria** — vira uma entidade própria (hoje é só um texto em `Item`),
-  evitando nomes repetidos/digitados diferente.
-- **MovimentacaoEstoque** — histórico de entradas e saídas de cada item
-  (a ação `repor` passará a registrar uma movimentação).
-
----
-
-## Como rodar
-
-```bash
-python -m venv venv
-source venv/bin/activate        # Windows: venv\Scripts\activate
-pip install django djangorestframework
-
-django-admin startproject mercado .
-python manage.py startapp itens
+```json
+{ "quantidade": ["A quantidade a repor deve ser um número positivo."] }
 ```
 
-1. Copie `models.py`, `serializers.py`, `views.py`, `urls.py` e `tests.py`
-   para a pasta `itens/` (substituindo os arquivos gerados).
-2. Em `mercado/settings.py`, adicione em `INSTALLED_APPS`:
+### GET `/api/itens/resumo/` → 200
 
-```python
-"rest_framework",
-"itens",
+```json
+{
+  "total_itens": 3,
+  "estoque_baixo": 2,
+  "vencidos": 0,
+  "vencendo_em_30_dias": 1,
+  "valor_total_estoque": "781.50"
+}
 ```
 
-3. Em `mercado/urls.py`:
+## Testes de requisição
 
-```python
-from django.urls import include, path
-
-urlpatterns = [
-    path("api/", include("itens.urls")),
-]
-```
-
-4. Migre e execute:
-
-```bash
-python manage.py makemigrations itens
-python manage.py migrate
-python manage.py test itens        # roda os testes
-python manage.py runserver
-```
+Prints das requisições no navegador (tela do DRF) ou coleção exportada:
+ver a pasta `docs/` do repositório.
 
 Teste no navegador em `http://127.0.0.1:8000/api/itens/` (interface do DRF).
 
@@ -107,3 +234,4 @@ Teste no navegador em `http://127.0.0.1:8000/api/itens/` (interface do DRF).
 3-Jorge
 4-Pedro
 5-Layanne
+
