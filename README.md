@@ -1,6 +1,6 @@
 # API de Controle de Estoque de Mercado
 
-**Grupo:** XX  |  **Tema:** XX — Mercado (controle de estoque e validade)
+**Grupo:** 15  |  **Estoque de Supermercado:** XX — Mercado (controle de estoque e validade)
 
 **Integrantes:**
 
