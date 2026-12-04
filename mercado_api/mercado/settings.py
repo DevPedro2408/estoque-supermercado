@@ -126,4 +126,8 @@ MAILERS = {
     'default': {
         'BACKEND': 'django.core.mail.backends.console.EmailBackend',
     },
+
+
 }
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField" # garante que o id seja do mesmo tipo em qualquer versão do Django, igual ao que está na migration
