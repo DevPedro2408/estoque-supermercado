@@ -7,6 +7,7 @@ from .models import Item
 class ItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = Item
+        # fields explícitos (sem "__all__")
         fields = [
             "id",
             "nome",
@@ -15,12 +16,16 @@ class ItemSerializer(serializers.ModelSerializer):
             "preco",
             "quantidade",
             "validade",
+            "ativo",
+            "criado_em",
         ]
+        # campos que o servidor preenche: o cliente não consegue enviar
+        read_only_fields = ["id", "criado_em"]
 
     # ---------- Validação 1: código de barras ----------
     # Regra: exatamente 13 dígitos numéricos.
-    # A regra "único" vem de graça: como o campo do model tem unique=True,
-    # o DRF adiciona sozinho um UniqueValidator e devolve erro 400.
+    # A regra "único" vem do model (unique=True): o DRF adiciona sozinho
+    # um UniqueValidator e devolve erro 400.
     def validate_codigo_barras(self, value):
         if not value.isdigit() or len(value) != 13:
             raise serializers.ValidationError(
@@ -50,4 +55,11 @@ class ReporEstoqueSerializer(serializers.Serializer):
     """Valida o corpo da ação /repor/: { "quantidade": 20 }"""
 
     # min_value=1 rejeita zero e números negativos
-    quantidade = serializers.IntegerField(min_value=1)
+    quantidade = serializers.IntegerField(
+        min_value=1,
+        error_messages={
+            "min_value": "A quantidade a repor deve ser um número positivo.",
+            "invalid": "A quantidade deve ser um número inteiro.",
+            "required": "Informe a quantidade a repor.",
+        },
+    )

@@ -10,12 +10,6 @@
 - PEDRO
 - JORGE
 
-1-Jean
-2-Brenno
-3-Jorge
-4-Pedro
-5-Layanne
-
 ## Descrição do problema
 
 Um mercado precisa saber **o que está acabando** e **o que está vencendo**.
