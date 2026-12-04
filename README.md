@@ -4,11 +4,17 @@
 
 **Integrantes:**
 
-- Nome do integrante 1 (Líder / Integrador)
-- Nome do integrante 2
-- Nome do integrante 3
-- Nome do integrante 4
-- Nome do integrante 5
+- BRENNO (Líder / Integrador)
+- JEAN
+- LAYANNE
+- PEDRO
+- JORGE
+
+1-Jean
+2-Brenno
+3-Jorge
+4-Pedro
+5-Layanne
 
 ## Descrição do problema
 
@@ -228,10 +234,4 @@ ver a pasta `docs/` do repositório.
 
 Teste no navegador em `http://127.0.0.1:8000/api/itens/` (interface do DRF).
 
-#Lista de Integrantes
-1-Jean
-2-Brenno
-3-Jorge
-4-Pedro
-5-Layanne
 
