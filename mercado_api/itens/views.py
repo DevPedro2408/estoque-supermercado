@@ -1,5 +1,10 @@
-from rest_framework import viewsets
-from rest_framework.decorators import action
+from datetime import timedelta
+from decimal import Decimal
+
+from django.db.models import DecimalField, ExpressionWrapper, F, Sum
+from django.utils import timezone
+from rest_framework import filters, viewsets
+from rest_framework.decorators import action, api_view
 from rest_framework.response import Response
 
 from .models import Item
@@ -9,11 +14,19 @@ from .serializers import ItemSerializer, ReporEstoqueSerializer
 LIMITE_ESTOQUE_BAIXO = 10
 
 
+# ======================================================================
+# Estilo 1: ModelViewSet (CRUD completo com poucas linhas)
+# ======================================================================
 class ItemViewSet(viewsets.ModelViewSet):
-    """CRUD completo de itens: list, create, retrieve, update, destroy."""
+    """list, create, retrieve, update (PUT), partial_update (PATCH) e destroy."""
 
     queryset = Item.objects.all()
     serializer_class = ItemSerializer
+
+    # Extras: busca (?search=arroz) e ordenação (?ordering=preco ou -preco)
+    filter_backends = [filters.SearchFilter, filters.OrderingFilter]
+    search_fields = ["nome", "codigo_barras"]
+    ordering_fields = ["nome", "preco", "quantidade", "validade"]
 
     # ---------- Filtros via query string (só na listagem) ----------
     #   GET /api/itens/?categoria=Bebidas
@@ -48,3 +61,36 @@ class ItemViewSet(viewsets.ModelViewSet):
         item.save(update_fields=["quantidade"])
 
         return Response(ItemSerializer(item).data)
+
+
+# ======================================================================
+# Estilo 2: @api_view (função simples, sem router)
+# GET /api/itens/resumo/  -> responde "o que está acabando e vencendo"
+# ======================================================================
+@api_view(["GET"])  # qualquer outro verbo devolve 405 automaticamente
+def resumo(request):
+    hoje = timezone.localdate()
+    em_30_dias = hoje + timedelta(days=30)
+    itens = Item.objects.all()
+
+    # preço x quantidade de cada item, somado
+    valor_total = itens.aggregate(
+        total=Sum(
+            ExpressionWrapper(
+                F("preco") * F("quantidade"),
+                output_field=DecimalField(max_digits=14, decimal_places=2),
+            )
+        )
+    )["total"] or Decimal("0.00")
+
+    return Response(
+        {
+            "total_itens": itens.count(),
+            "estoque_baixo": itens.filter(quantidade__lt=LIMITE_ESTOQUE_BAIXO).count(),
+            "vencidos": itens.filter(validade__lt=hoje).count(),
+            "vencendo_em_30_dias": itens.filter(
+                validade__gte=hoje, validade__lte=em_30_dias
+            ).count(),
+            "valor_total_estoque": valor_total,
+        }
+    )
