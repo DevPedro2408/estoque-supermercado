@@ -100,3 +100,10 @@ python manage.py runserver
 ```
 
 Teste no navegador em `http://127.0.0.1:8000/api/itens/` (interface do DRF).
+
+#Lista de Integrantes
+1-Jean
+2-Brenno
+3-Jorge
+4-Pedro
+5-Layanne
