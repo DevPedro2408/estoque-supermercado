@@ -143,6 +143,12 @@ STATIC_URL = 'static/'
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 
+# Django REST Framework: erros de banco que viram respostas HTTP claras
+REST_FRAMEWORK = {
+    "EXCEPTION_HANDLER": "itens.exceptions.tratar_excecao",
+}
+
+
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
