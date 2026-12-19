@@ -355,3 +355,118 @@ class FornecedorTests(APITestCase):
         item = criar_item()
         resp = self.client.delete(f"/api/fornecedores/{item.fornecedor_id}/")
         self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+
+
+class MovimentacaoTests(APITestCase):
+    def movimentar(self, item, tipo, quantidade, motivo="Teste"):
+        return self.client.post(
+            "/api/movimentacoes/",
+            {"item": item.id, "tipo": tipo, "quantidade": quantidade, "motivo": motivo},
+            format="json",
+        )
+
+    def test_entrada_saida_e_ajuste_atualizam_estoque(self):
+        item = criar_item(quantidade=10)
+        resp = self.movimentar(item, "entrada", 5)
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(resp.data["estoque_atual"], 15)
+        self.assertEqual(self.movimentar(item, "saida", 3).data["estoque_atual"], 12)
+        self.assertEqual(self.movimentar(item, "ajuste", 7).data["estoque_atual"], 7)
+        item.refresh_from_db()
+        self.assertEqual(item.quantidade, 7)
+
+    def test_saida_maior_que_estoque_400(self):
+        item = criar_item(quantidade=2)
+        resp = self.movimentar(item, "saida", 5)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        item.refresh_from_db()
+        self.assertEqual(item.quantidade, 2)
+        self.assertFalse(MovimentacaoEstoque.objects.exists())
+
+    def test_tipo_invalido_400(self):
+        resp = self.movimentar(criar_item(), "roubo", 1)
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("tipo", resp.data)
+
+    def test_item_inexistente_400(self):
+        resp = self.client.post(
+            "/api/movimentacoes/",
+            {"item": 9999, "tipo": "entrada", "quantidade": 1, "motivo": "x"},
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(resp.data["item"][0], "Não existe item com id 9999.")
+
+    def test_filtro_por_item_e_tipo(self):
+        a = criar_item(codigo_barras="7891234567895")
+        b = criar_item(codigo_barras="7891234567896")
+        self.movimentar(a, "entrada", 1)
+        self.movimentar(a, "saida", 1)
+        self.movimentar(b, "entrada", 1)
+        self.assertEqual(len(self.client.get(f"/api/movimentacoes/?item={a.id}").data), 2)
+        resp = self.client.get(f"/api/movimentacoes/?item={a.id}&tipo=saida")
+        self.assertEqual(len(resp.data), 1)
+
+    def test_so_o_motivo_pode_ser_alterado(self):
+        mov_id = self.movimentar(criar_item(), "entrada", 1).data["id"]
+        resp = self.client.patch(
+            f"/api/movimentacoes/{mov_id}/", {"motivo": "Nota 123"}, format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        resp = self.client.patch(
+            f"/api/movimentacoes/{mov_id}/", {"quantidade": 50}, format="json"
+        )
+        self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_apagar_item_com_historico_409(self):
+        item = criar_item()
+        self.movimentar(item, "entrada", 1)
+        resp = self.client.delete(f"/api/itens/{item.id}/")
+        self.assertEqual(resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertTrue(Item.objects.filter(pk=item.id).exists())
+
+
+class AdminMovimentacaoTests(TestCase):
+    """Movimentações criadas pelo /admin/ também atualizam o estoque."""
+
+    url = "/admin/itens/movimentacaoestoque/add/"
+
+    def setUp(self):
+        User.objects.create_superuser("admin", "admin@exemplo.com", "senha-teste")
+        self.client.login(username="admin", password="senha-teste")
+
+    def enviar(self, item, tipo, quantidade):
+        return self.client.post(
+            self.url,
+            {"item": item.id, "tipo": tipo, "quantidade": quantidade, "motivo": "Admin"},
+        )
+
+    def test_entrada_pelo_admin_atualiza_estoque(self):
+        item = criar_item(quantidade=4)
+        resp = self.enviar(item, "entrada", 6)
+        self.assertEqual(resp.status_code, 302)  # salvou e voltou para a lista
+        item.refresh_from_db()
+        self.assertEqual(item.quantidade, 10)
+
+    def test_saida_maior_que_estoque_mostra_erro_no_admin(self):
+        item = criar_item(quantidade=2)
+        resp = self.enviar(item, "saida", 5)
+        self.assertEqual(resp.status_code, 200)  # formulário de volta, com erro
+        self.assertContains(resp, "Estoque insuficiente")
+        item.refresh_from_db()
+        self.assertEqual(item.quantidade, 2)
+        self.assertFalse(MovimentacaoEstoque.objects.exists())
+
+    def test_editar_no_admin_so_muda_o_motivo(self):
+        item = criar_item(quantidade=4)
+        self.enviar(item, "entrada", 6)
+        mov = MovimentacaoEstoque.objects.get()
+        resp = self.client.post(
+            f"/admin/itens/movimentacaoestoque/{mov.id}/change/",
+            {"item": item.id, "tipo": "saida", "quantidade": 99, "motivo": "Nota 77"},
+        )
+        self.assertEqual(resp.status_code, 302)
+        mov.refresh_from_db()
+        item.refresh_from_db()
+        self.assertEqual((mov.tipo, mov.quantidade, mov.motivo), ("entrada", 6, "Nota 77"))
+        self.assertEqual(item.quantidade, 10)
