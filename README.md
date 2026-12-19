@@ -120,19 +120,78 @@ docker-compose.yml
 .env.example
 ```
 
-## Model `Item`
+## Modelagem
+
+```
+Categoria 1 ───< N Item N >─── 1 Fornecedor
+                   1
+                   │
+                   N
+          MovimentacaoEstoque
+```
+
+Todas as ligações são N:1 com `ForeignKey` e `on_delete=PROTECT`:
+
+| Ligação | `related_name` | Por que `PROTECT` |
+|---|---|---|
+| `Item.categoria → Categoria` | `categoria.itens` | não deixa uma seção com produtos ficar "órfã" |
+| `Item.fornecedor → Fornecedor` | `fornecedor.itens` | não se perde quem entrega o produto |
+| `MovimentacaoEstoque.item → Item` | `item.movimentacoes` | o histórico de estoque não pode sumir; para tirar um item de linha use `ativo=false` |
+
+### `Categoria` (seção do mercado)
+
+| Campo | Tipo | Regra |
+|---|---|---|
+| `id` | automático | somente leitura |
+| `nome` | CharField(60) | **único** |
+| `descricao` | TextField | opcional |
+| `corredor` | CharField(10) | |
+| `ativa` | BooleanField | padrão `true`; não dá para colocar item novo numa categoria inativa |
+
+### `Fornecedor` (empresa que entrega os produtos)
+
+| Campo | Tipo | Regra |
+|---|---|---|
+| `id` | automático | somente leitura |
+| `razao_social` | CharField(150) | |
+| `cnpj` | CharField(14) | **único**, exatamente 14 dígitos |
+| `telefone` | CharField(15) | |
+| `prazo_entrega_dias` | PositiveIntegerField | não aceita negativo |
+
+### `Item` (recurso principal)
 
 | Campo | Tipo | Regra |
 |---|---|---|
 | `id` | automático | somente leitura |
 | `nome` | CharField(100) | |
-| `codigo_barras` | CharField(13) | único, exatamente 13 dígitos |
-| `categoria` | CharField(50) | |
+| `codigo_barras` | CharField(13) | **único**, exatamente 13 dígitos |
+| `categoria` | ForeignKey → Categoria (PROTECT) | id; inexistente → 400 |
+| `fornecedor` | ForeignKey → Fornecedor (PROTECT) | id; inexistente → 400 |
+| `categoria_nome`, `fornecedor_nome` | — | somente leitura, para facilitar a leitura |
 | `preco` | DecimalField | maior que zero |
 | `quantidade` | PositiveIntegerField | padrão 0 |
 | `validade` | DateField | não pode estar no passado ao cadastrar |
 | `ativo` | BooleanField | padrão `true` |
 | `criado_em` | DateTimeField (`auto_now_add`) | somente leitura |
+
+### `MovimentacaoEstoque` (histórico)
+
+| Campo | Tipo | Regra |
+|---|---|---|
+| `id` | automático | somente leitura |
+| `item` | ForeignKey → Item (PROTECT) | id; inexistente → 400 |
+| `tipo` | choices: `entrada`, `saida`, `ajuste` | |
+| `quantidade` | PositiveIntegerField | entrada/saída: maior que zero |
+| `data_hora` | DateTimeField (`auto_now_add`) | somente leitura |
+| `motivo` | CharField(150) | |
+| `estoque_atual` | — | somente leitura: estoque do item depois da movimentação |
+
+**Regra de negócio:** criar uma movimentação atualiza o estoque do item.
+`entrada` soma, `saida` subtrai (se não houver estoque suficiente → 400) e
+`ajuste` define a quantidade contada no inventário. Depois de registrada, só o
+`motivo` pode ser alterado. A ação `/repor/` também registra uma `entrada`.
+A regra fica no model (`MovimentacaoEstoque.registrar()`), então vale igual para a
+API e para o `/admin/`: lá, estoque insuficiente aparece como erro no formulário.
 
 ## Endpoints
 
@@ -143,48 +202,68 @@ docker-compose.yml
 | GET | `/api/itens/{id}/` | Detalha um item | 200 |
 | PUT | `/api/itens/{id}/` | Substitui o item inteiro | 200 |
 | PATCH | `/api/itens/{id}/` | Altera campos do item | 200 |
-| DELETE | `/api/itens/{id}/` | Remove o item | 204 |
+| DELETE | `/api/itens/{id}/` | Remove o item (409 se tiver movimentações) | 204 |
 | POST | `/api/itens/{id}/repor/` | Soma uma quantidade positiva ao estoque | 200 |
 | GET | `/api/itens/resumo/` | Resumo: estoque baixo, vencidos e valor do estoque | 200 |
+| GET, POST | `/api/categorias/` | Lista / cria categorias | 200 / 201 |
+| GET, PUT, PATCH, DELETE | `/api/categorias/{id}/` | Detalha / altera / remove (409 se tiver itens) | 200 / 204 |
+| GET, POST | `/api/fornecedores/` | Lista / cria fornecedores | 200 / 201 |
+| GET, PUT, PATCH, DELETE | `/api/fornecedores/{id}/` | Detalha / altera / remove (409 se tiver itens) | 200 / 204 |
+| GET, POST | `/api/movimentacoes/` | Lista o histórico / registra movimentação | 200 / 201 |
+| GET, PUT, PATCH, DELETE | `/api/movimentacoes/{id}/` | Detalha / altera o motivo / remove | 200 / 204 |
 
-**Filtros da listagem** (podem ser combinados):
+**Filtros da listagem de itens** (podem ser combinados):
 
-- `?categoria=Bebidas` — itens da categoria (sem diferenciar maiúsculas)
+- `?categoria=1` — itens da categoria de id 1 (também aceita o nome: `?categoria=Bebidas`)
+- `?fornecedor=2` — itens do fornecedor de id 2
 - `?estoque_baixo=true` — itens com `quantidade` menor que 10
 - `?search=arroz` — busca por nome ou código de barras
 - `?ordering=preco` ou `?ordering=-preco` — ordenação
 
-**Erros:** `400` dados inválidos · `404` id inexistente · `405` verbo não permitido.
+**Outros filtros:** `/api/categorias/?ativa=true`, `/api/categorias/?search=bebidas`,
+`/api/fornecedores/?search=alfa`, `/api/movimentacoes/?item=1&tipo=saida`.
+
+**Erros:** `400` dados inválidos (inclusive id de categoria/fornecedor/item
+inexistente) · `404` id inexistente na URL · `405` verbo não permitido ·
+`409` apagar registro em uso.
 
 ## Exemplos de requisição e resposta
 
-### GET `/api/itens/`
+### POST `/api/categorias/` → 201
 
 ```json
-[
-  {
-    "id": 1,
-    "nome": "Arroz 5kg",
-    "codigo_barras": "7891234567895",
-    "categoria": "Mercearia",
-    "preco": "29.90",
-    "quantidade": 5,
-    "validade": "2027-06-01",
-    "ativo": true,
-    "criado_em": "2026-12-03T21:30:00.123456-03:00"
-  }
-]
+{ "nome": "Mercearia", "descricao": "Grãos e enlatados", "corredor": "A1" }
 ```
+
+Resposta:
+
+```json
+{ "id": 1, "nome": "Mercearia", "descricao": "Grãos e enlatados", "corredor": "A1", "ativa": true }
+```
+
+### POST `/api/fornecedores/` → 201
+
+```json
+{
+  "razao_social": "Distribuidora Alfa LTDA",
+  "cnpj": "12345678000190",
+  "telefone": "11999990000",
+  "prazo_entrega_dias": 3
+}
+```
+
+Resposta: o mesmo objeto com `"id": 1`.
 
 ### POST `/api/itens/` → 201
 
-Requisição:
+Requisição (categoria e fornecedor vão pelo **id**):
 
 ```json
 {
   "nome": "Feijão 1kg",
   "codigo_barras": "7891234567899",
-  "categoria": "Mercearia",
+  "categoria": 1,
+  "fornecedor": 1,
   "preco": "8.50",
   "quantidade": 20,
   "validade": "2027-08-10"
@@ -198,13 +277,22 @@ Resposta:
   "id": 2,
   "nome": "Feijão 1kg",
   "codigo_barras": "7891234567899",
-  "categoria": "Mercearia",
+  "categoria": 1,
+  "categoria_nome": "Mercearia",
+  "fornecedor": 1,
+  "fornecedor_nome": "Distribuidora Alfa LTDA",
   "preco": "8.50",
   "quantidade": 20,
   "validade": "2027-08-10",
   "ativo": true,
-  "criado_em": "2026-12-03T21:35:10.456789-03:00"
+  "criado_em": "2026-12-18T21:35:10.456789-03:00"
 }
+```
+
+Erro (400), com categoria inexistente:
+
+```json
+{ "categoria": ["Não existe categoria com id 99."] }
 ```
 
 Erro (400), com código de barras inválido:
@@ -213,31 +301,22 @@ Erro (400), com código de barras inválido:
 { "codigo_barras": ["O código de barras deve ter exatamente 13 dígitos numéricos."] }
 ```
 
+### GET `/api/itens/?categoria=1` → 200
+
+Lista só os itens da categoria 1, no mesmo formato acima.
+
 ### GET `/api/itens/2/` → 200
 
-```json
-{
-  "id": 2,
-  "nome": "Feijão 1kg",
-  "codigo_barras": "7891234567899",
-  "categoria": "Mercearia",
-  "preco": "8.50",
-  "quantidade": 20,
-  "validade": "2027-08-10",
-  "ativo": true,
-  "criado_em": "2026-12-03T21:35:10.456789-03:00"
-}
-```
+O item completo (mesmo formato da resposta do POST).
 
 ### PUT `/api/itens/2/` → 200 (todos os campos)
-
-Requisição:
 
 ```json
 {
   "nome": "Feijão Carioca 1kg",
   "codigo_barras": "7891234567899",
-  "categoria": "Mercearia",
+  "categoria": 1,
+  "fornecedor": 1,
   "preco": "9.20",
   "quantidade": 20,
   "validade": "2027-08-10"
@@ -247,8 +326,6 @@ Requisição:
 Resposta: o item completo, com `"nome": "Feijão Carioca 1kg"` e `"preco": "9.20"`.
 
 ### PATCH `/api/itens/2/` → 200 (só o que mudou)
-
-Requisição:
 
 ```json
 { "preco": "9.50" }
@@ -266,18 +343,50 @@ Sem corpo na resposta. Depois disso, `GET /api/itens/2/` devolve 404:
 
 ### POST `/api/itens/1/repor/` → 200
 
-Requisição:
-
 ```json
 { "quantidade": 20 }
 ```
 
-Resposta: o item completo, com `"quantidade": 25` (era 5).
+Resposta: o item completo, com `"quantidade": 25` (era 5). A reposição aparece
+em `/api/movimentacoes/` como uma `entrada`.
 
 Erro (400), com `{ "quantidade": 0 }`:
 
 ```json
 { "quantidade": ["A quantidade a repor deve ser um número positivo."] }
+```
+
+### POST `/api/movimentacoes/` → 201
+
+```json
+{ "item": 1, "tipo": "saida", "quantidade": 3, "motivo": "Venda no caixa 2" }
+```
+
+Resposta:
+
+```json
+{
+  "id": 4,
+  "item": 1,
+  "item_nome": "Arroz 5kg",
+  "tipo": "saida",
+  "quantidade": 3,
+  "motivo": "Venda no caixa 2",
+  "data_hora": "2026-12-18T21:40:00.000000-03:00",
+  "estoque_atual": 22
+}
+```
+
+Erro (400), saída maior que o estoque:
+
+```json
+{ "quantidade": ["Estoque insuficiente: o item tem 22 unidade(s)."] }
+```
+
+### DELETE `/api/categorias/1/` → 409 (categoria em uso)
+
+```json
+{ "detail": "Não é possível excluir: este registro está em uso por 2 itens. Remova ou altere esses registros antes." }
 ```
 
 ### GET `/api/itens/resumo/` → 200
@@ -297,6 +406,4 @@ Erro (400), com `{ "quantidade": 0 }`:
 Prints das requisições no navegador (tela do DRF) ou coleção exportada:
 ver a pasta `docs/` do repositório.
 
-Teste no navegador em `http://127.0.0.1:8000/api/itens/` (interface do DRF).
-
-
+Teste no navegador em `http://127.0.0.1:8000/api/` (interface do DRF).
