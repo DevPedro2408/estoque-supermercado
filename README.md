@@ -10,6 +10,7 @@
 - PEDRO
 - JORGE
 
+
 ## Descrição do problema
 
 Um mercado precisa saber **o que está acabando** e **o que está vencendo**.
@@ -17,36 +18,106 @@ Esta API (Django + Django REST Framework) cadastra os itens com preço, estoque 
 validade, permite filtrar os que estão com estoque baixo, repor o estoque quando
 chega mercadoria e consultar um resumo com os números gerais do mercado.
 
+**Entrega 2:** o mercado passa a organizar os itens por **categoria** (seção do
+mercado) e **fornecedor**, e guarda o **histórico de entradas, saídas e ajustes**
+de estoque. O banco de dados agora é **MySQL 8.0**, rodando no Docker.
+
 ## Como instalar e rodar
+
+Pré-requisitos: Python 3.12+ e Docker Desktop.
 
 ```bash
 git clone <link-do-repositorio>
 cd <pasta-do-repositorio>
 
+# 1. variáveis de ambiente: copie o exemplo e troque as senhas
+copy .env.example .env           # Linux/Mac: cp .env.example .env
+
+# 2. banco MySQL no Docker
+docker compose up -d
+docker compose ps                # espere o serviço "db" ficar (healthy)
+
+# 3. ambiente Python
 python -m venv venv
 venv\Scripts\activate            # Linux/Mac: source venv/bin/activate
 pip install -r requirements.txt
 
+# 4. tabelas e usuário do admin
 python manage.py migrate
 python manage.py createsuperuser   # para acessar o /admin/ (não coloque a senha no README)
 python manage.py runserver
 ```
 
-- API: <http://127.0.0.1:8000/api/itens/>
+- API: <http://127.0.0.1:8000/api/>
 - Admin: <http://127.0.0.1:8000/admin/>
 - Testes automáticos: `python manage.py test`
+- Conferir se falta migration: `python manage.py makemigrations --check`
+
+> **Linux:** para instalar o `mysqlclient` é preciso antes
+> `sudo apt install default-libmysqlclient-dev pkg-config build-essential`.
+> No Windows o `pip` já baixa o pacote pronto.
+
+> **Por que Django 5.2?** O Django 6.x só aceita MySQL 8.4 ou mais novo. Como a
+> entrega pede `mysql:8.0`, o projeto usa o **Django 5.2 LTS** (versão de suporte
+> longo), que é compatível com MySQL 8.0.
+
+## Banco de dados (Docker + MySQL)
+
+O arquivo `docker-compose.yml` (feito a partir do modelo da aula) sobe o
+serviço `db` com a imagem `mysql:8.0`, no container `mysql-estoque`:
+
+- **volume nomeado** `mysql_data`: os dados continuam lá depois de `docker compose down`;
+- **healthcheck** com `mysqladmin ping`: o serviço só fica `healthy` quando o banco aceita conexões;
+- **utf8mb4** (`--character-set-server=utf8mb4`), que aceita acentos e emojis;
+- a pasta `docker/init` é montada em `/docker-entrypoint-initdb.d`. O script
+  `01-permissoes-teste.sh` roda na primeira subida e dá ao usuário da aplicação
+  permissão no banco `test_estoque_db`, usado pelo `python manage.py test`.
+
+Um único arquivo `.env` serve ao Docker Compose e ao Django. Ele **não vai para
+o Git** (está no `.gitignore`). O `.env.example` mostra as variáveis sem senhas reais:
+
+| Variável | Quem usa |
+|---|---|
+| `MYSQL_ROOT_PASSWORD`, `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_PORT` | Docker Compose (cria o banco e o usuário) |
+| `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | Django (`settings.py`), com os mesmos valores |
+| `DJANGO_SECRET_KEY`, `DJANGO_DEBUG` | Django (chave secreta fora do código) |
+
+No `config/settings.py`, o `DATABASES` usa `django.db.backends.mysql`, lê os
+dados `DB_*` com `python-dotenv` e define `charset` `utf8mb4`.
+
+Comandos úteis:
+
+```bash
+docker compose up -d        # sobe o banco
+docker compose ps           # mostra o status (healthy)
+docker compose down         # para (os dados ficam no volume)
+docker compose down -v      # para E APAGA os dados
+```
+
+### Conexão no DBeaver
+
+Nova conexão → MySQL → Host `localhost`, Porta `3306`, Banco `estoque_db`, usuário
+`estoque_user` e a senha do `.env`. Se aparecer "Public Key Retrieval is not allowed", em
+*Driver properties* coloque `allowPublicKeyRetrieval = true`.
+
+![Conexão no DBeaver](docs/dbeaver-conexao.png)
 
 ## Estrutura
 
 ```
 config/     configurações do projeto (settings, urls)
+docker/init/ script de inicialização do MySQL
 itens/      app do recurso principal
-  models.py       model Item
-  serializers.py  ItemSerializer (validações) e ReporEstoqueSerializer
-  views.py        ItemViewSet (ModelViewSet), ação repor e rota resumo (@api_view)
+  models.py       Categoria, Fornecedor, Item e MovimentacaoEstoque
+  serializers.py  serializers com validações
+  views.py        ViewSets, ação repor e rota resumo (@api_view)
+  exceptions.py   transforma "registro em uso" (PROTECT) em erro 409
   urls.py         router + rota resumo
-  admin.py        ItemAdmin
+  admin.py        admin das 4 entidades
   tests.py        testes automáticos
+  migrations/     0001 (Entrega 1) e 0002 (Entrega 2)
+docker-compose.yml
+.env.example
 ```
 
 ## Model `Item`
